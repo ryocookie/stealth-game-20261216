@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonlit Museum Heist — a tiny stealth game</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 10px; padding: 18px 12px 26px;
+    background: radial-gradient(1200px 700px at 50% -10%, #23356e 0%, #101a3d 45%, #070d24 100%);
+    color: #eef2ff; font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  }
+  h1 { margin: 0; font-size: 26px; letter-spacing: .04em; text-shadow: 0 2px 18px rgba(90,140,255,.45); }
+  h1 .moon { color: #ffd76a; }
+  .tag { margin: 0; color: #aebdf5; font-size: 14px; }
+  #stage { position: relative; width: min(1280px, 96vw); }
+  canvas {
+    display: block; width: 100%; height: auto; border-radius: 14px;
+    border: 2px solid #3b4f9e; box-shadow: 0 24px 70px rgba(0,0,0,.55), 0 0 0 6px rgba(24,36,86,.6);
+    background: #0b1430;
+  }
+  #overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; text-align: center; padding: 24px;
+    background: rgba(5,9,26,.62); border-radius: 14px; backdrop-filter: blur(2px);
+  }
+  #overlay.hidden { display: none; }
+  #overlay h2 { margin: 0; font-size: 34px; letter-spacing: .03em; }
+  #overlay p { margin: 0; max-width: 640px; color: #c9d4ff; line-height: 1.55; font-size: 16px; white-space: pre-line; }
+  #overlay-button {
+    font: inherit; font-size: 18px; font-weight: 700; cursor: pointer;
+    color: #1b1402; background: linear-gradient(#ffe89a, #ffc93c); border: 0; border-radius: 999px;
+    padding: 12px 34px; box-shadow: 0 8px 24px rgba(255,201,60,.35);
+  }
+  #overlay-button:hover { filter: brightness(1.06); }
+  .levels { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .levels button {
+    font: inherit; cursor: pointer; color: #dbe4ff; background: #1a2760; border: 1px solid #43579f;
+    border-radius: 10px; padding: 8px 14px; font-size: 14px;
+  }
+  .levels button:hover { background: #243478; }
+  .levels button:disabled { opacity: .45; cursor: default; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .bar button {
+    font: inherit; font-size: 14px; cursor: pointer; color: #e6ebff;
+    background: #18245c; border: 1px solid #3c4e9c; border-radius: 999px; padding: 7px 16px;
+  }
+  .bar button:hover { background: #223174; }
+  .help { color: #93a4e8; font-size: 13px; text-align: center; line-height: 1.6; max-width: 900px; }
+  kbd {
+    background: #1c2966; border: 1px solid #43579f; border-bottom-width: 3px; border-radius: 5px;
+    padding: 0 6px; font-family: inherit; font-size: 12px; color: #fff;
+  }
+</style>
+</head>
+<body>
+  <h1><span class="moon">🌙</span> Moonlit Museum Heist</h1>
+  <p class="tag">Slip past the guards, lift the Star Jewel, and vanish through the exit — unseen.</p>
+  <div id="stage">
+    <canvas id="game-canvas" width="1280" height="720"></canvas>
+    <div id="overlay">
+      <h2 id="overlay-title">Moonlit Museum Heist</h2>
+      <p id="overlay-text"></p>
+      <button id="overlay-button" type="button">Start the heist</button>
+      <div class="levels" id="level-buttons"></div>
+    </div>
+  </div>
+  <div class="bar">
+    <button id="pause-button" type="button">Pause (P)</button>
+    <button id="restart-button" type="button">Restart level (R)</button>
+    <button id="sound-button" type="button">Sound: on (M)</button>
+  </div>
+  <p class="help">
+    Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys · hold <kbd>Shift</kbd> to sneak (slower, harder to spot) ·
+    click to walk there · <kbd>R</kbd> restart · <kbd>P</kbd> pause · <kbd>M</kbd> mute.<br>
+    Yellow cones are guard vision. Walls, crates, statues and plants block sight — hide behind cover,
+    grab the 💎 Star Jewel, then reach the glowing EXIT.
+  </p>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
