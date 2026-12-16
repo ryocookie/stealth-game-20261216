@@ -102,10 +102,13 @@ function burst(x, y, color, n = 16, speed = 130) {
 // ---------- collision ----------
 
 function circleHitsSolid(x, y, r) {
-  const minTx = Math.floor((x - r) / TILE);
-  const maxTx = Math.floor((x + r) / TILE);
-  const minTy = Math.floor((y - r) / TILE);
-  const maxTy = Math.floor((y + r) / TILE);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
+  // Clamp the tile window to the level; tiles outside the map are walls
+  // (tileAt also returns '#' out of bounds), so the edge still collides.
+  const minTx = Math.max(-1, Math.floor((x - r) / TILE));
+  const maxTx = Math.min(game.level.w, Math.floor((x + r) / TILE));
+  const minTy = Math.max(-1, Math.floor((y - r) / TILE));
+  const maxTy = Math.min(game.level.h, Math.floor((y + r) / TILE));
   for (let ty = minTy; ty <= maxTy; ty++) {
     for (let tx = minTx; tx <= maxTx; tx++) {
       if (!isSolid(game.level, tx, ty)) continue;
@@ -400,7 +403,8 @@ function sceneState() {
 
 let lastTs = performance.now();
 function frame(ts) {
-  const dt = clamp((ts - lastTs) / 1000, 0, 0.05);
+  const rawDt = (ts - lastTs) / 1000;
+  const dt = Number.isFinite(rawDt) ? clamp(rawDt, 0, 0.05) : 0;
   lastTs = ts;
   update(dt);
   drawScene(ctx, sceneState());
