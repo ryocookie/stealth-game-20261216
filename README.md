@@ -42,10 +42,18 @@ glowing EXIT — without a single guard's detection meter filling up.
 
 - Ray-cast vision cones clipped by walls and cover, matching the real
   line-of-sight test pixel for pixel
-- Three patrol styles (loop, ping-pong with scan pauses, stationary lookout)
+- Three patrol styles (loop, ping-pong with scan pauses, stationary lookout),
+  with every route dashed on the floor — waypoint dots and lookout sweep
+  arcs included — so patrols can be learned at a glance
 - Detection meter with "?" suspicion and "!" alert states, per-guard meters
+- Guards with peaked caps and shoulders, a masked thief with a trailing
+  scarf: facing reads instantly from above
+- A green exit beacon (light column + pulsing rings) once the jewel is
+  lifted, a glittering pedestal ring under the Star Jewel, and a big
+  high-contrast EXIT sign in both states
 - Sneak mode, click-to-move, particles, synthesized WebAudio sound effects
-  (footsteps, alert sting, jewel chime, clear jingle) — no audio files
+  — no audio files. Guard footsteps are stereo-panned and faded by
+  distance, so you can hear a patrol coming around a corner (M mutes)
 - Title / pause / caught / clear / victory screens, level select for
   unlocked galleries, HUD with timer, score and objective
 

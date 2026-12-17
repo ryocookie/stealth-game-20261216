@@ -67,6 +67,7 @@ function loadLevel(index, keepScore = false) {
     moving: false, sneaking: false, hasJewel: false, walkPhase: 0,
   };
   game.guards = game.level.guards.map((g, i) => makeGuard(g, i));
+  for (const g of game.guards) { g.stepAcc = 0; g.prevX = g.x; g.prevY = g.y; }
   game.jewel = game.level.jewel
     ? { ...tileCenter(game.level.jewel.tx, game.level.jewel.ty), taken: false }
     : null;
@@ -350,8 +351,25 @@ function update(dt) {
   if (game.mode !== 'playing') return;
   game.time += dt;
 
-  movePlayer(dt);
+  // Screenshot scenes freeze the player too, so a placed sneak pose and
+  // facing survive to the captured frame instead of being overwritten
+  // by live input.
+  if (!game.shotFrozen) movePlayer(dt);
   for (const g of game.guards) updateGuard(g, dt, game.level, game.player, game.shotFrozen);
+  // Guard footsteps: every stride-length of patrol movement makes a soft
+  // step, panned and faded by where the guard stands relative to you.
+  if (!game.shotFrozen) {
+    for (const g of game.guards) {
+      g.stepAcc += dist(g.prevX, g.prevY, g.x, g.y);
+      g.prevX = g.x; g.prevY = g.y;
+      if (g.stepAcc >= 36) {
+        g.stepAcc = 0;
+        const d = dist(g.x, g.y, game.player.x, game.player.y);
+        const pan = clamp((g.x - game.player.x) / 280, -1, 1);
+        sound.guardStep(d, pan, g.id);
+      }
+    }
+  }
 
   game.detection = Math.max(0, ...game.guards.map((g) => g.alert));
   const anySuspicious = game.guards.some((g) => g.state === 'suspicious');
@@ -439,14 +457,18 @@ function applyShot(name) {
   game.score = 1250;
   game.time = 23;
   if (name === 'cover') {
-    // Overview: level 1, both guards mid-patrol, thief sneaking along the
-    // carpet with the jewel and exit in view.
-    loadLevel(0, true);
-    game.score = 1250; game.time = 23;
-    placeGuard(game.guards[0], 12, 2, Math.PI / 2);
-    placeGuard(game.guards[1], 24, 8, Math.PI);
-    placePlayer(13, 7, 0.3, true);
-    showBanner('Hide behind cover — cones cannot see through crates & statues', 99);
+    // Cover: The Vault Wing mid-heist — all five guards on patrol, cones
+    // clipped by cover, patrol routes dashed on the floor, jewel glittering
+    // top-right, locked EXIT bottom-right, thief sneaking past a statue.
+    loadLevel(2, true);
+    game.score = 2100; game.time = 58;
+    placeGuard(game.guards[0], 12, 2, 0);
+    placeGuard(game.guards[1], 22, 9, -Math.PI / 2);
+    placeGuard(game.guards[2], 16, 15, Math.PI);
+    placeGuard(game.guards[3], 27, 9, Math.PI);
+    placeGuard(game.guards[4], 10, 9, 0);
+    placePlayer(14, 10, 0.25, true);
+    showBanner('Learn the patrols — slip between the cones', 99);
   } else if (name === 'hidden') {
     // The thief crouches behind a crate while a cone washes over it.
     loadLevel(0, true);
@@ -455,7 +477,7 @@ function applyShot(name) {
     placeGuard(game.guards[1], 24, 5, Math.PI / 2);
     // crate at (11,5): player just below it, inside cone range but hidden
     placePlayer(11, 6, -Math.PI / 2, true);
-    showBanner('Behind the crate: inside the cone, but line of sight is blocked', 99);
+    showBanner('Hidden: the cone washes over the crate', 99);
   } else if (name === 'alert') {
     // Caught in the open: meter nearly full, guard suspicious.
     loadLevel(1, true);
@@ -466,18 +488,24 @@ function applyShot(name) {
     placeGuard(game.guards[3], 11, 12, 0, 0);
     placePlayer(12, 8, -Math.PI / 2, false);
     game.detection = 0.82;
+    game.timesSeen = 1;
     game.everSuspicious = true;
-    showBanner('⚠ Spotted! Break line of sight before the meter fills!', 99);
+    showBanner('⚠ Spotted! Break line of sight — now!', 99);
   } else if (name === 'clear') {
-    // Jewel in hand at the open exit, victory moment.
-    loadLevel(0, true);
-    game.score = 2650; game.time = 41;
-    placeGuard(game.guards[0], 16, 3, 0);
-    placeGuard(game.guards[1], 24, 8, Math.PI);
-    placePlayer(25, 12, Math.PI / 2, false, true);
-    burst(game.player.x, game.player.y, '#39e6a3', 26, 160);
+    // Jewel in hand, one step from the open exit beacon in the Vault Wing;
+    // every guard is behind the thief, facing away.
+    loadLevel(2, true);
+    game.score = 3400; game.time = 88;
+    placeGuard(game.guards[0], 12, 2, 0);
+    placeGuard(game.guards[1], 22, 12, -Math.PI / 2);
+    placeGuard(game.guards[2], 16, 15, Math.PI);
+    placeGuard(game.guards[3], 27, 9, -Math.PI / 2);
+    placeGuard(game.guards[4], 10, 9, Math.PI);
+    placePlayer(28, 15, 0, false, true);
+    const ec = tileCenter(game.level.exit.tx, game.level.exit.ty);
+    burst(ec.x, ec.y, '#39e6a3', 26, 160);
     burst(game.player.x, game.player.y, '#ffd76a', 18, 120);
-    showBanner('💎 Jewel stolen — clean escape!', 99);
+    showBanner('💎 Jewel in hand — EXIT open!', 99);
   } else if (name === 'title') {
     loadLevel(0, true);
     game.shotFrozen = false;

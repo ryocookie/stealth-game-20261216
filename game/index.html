@@ -9,14 +9,16 @@
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 10px; padding: 18px 12px 26px;
+    justify-content: flex-start; gap: 8px; padding: 12px 12px 20px;
     background: radial-gradient(1200px 700px at 50% -10%, #23356e 0%, #101a3d 45%, #070d24 100%);
     color: #eef2ff; font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
   }
   h1 { margin: 0; font-size: 26px; letter-spacing: .04em; text-shadow: 0 2px 18px rgba(90,140,255,.45); }
   h1 .moon { color: #ffd76a; }
   .tag { margin: 0; color: #aebdf5; font-size: 14px; }
-  #stage { position: relative; width: min(1280px, 96vw); }
+  /* Fit the whole stage inside the viewport height too, so the bottom of
+     the gallery (and its EXIT) is never cropped on shorter windows. */
+  #stage { position: relative; width: min(1280px, 96vw, calc((100vh - 118px) * 16 / 9)); }
   canvas {
     display: block; width: 100%; height: auto; border-radius: 14px;
     border: 2px solid #3b4f9e; box-shadow: 0 24px 70px rgba(0,0,0,.55), 0 0 0 6px rgba(24,36,86,.6);

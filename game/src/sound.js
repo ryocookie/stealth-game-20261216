@@ -46,6 +46,44 @@ export class SoundBank {
     this.tone(this.stepFlip ? 140 : 118, 0.07, { type: 'triangle', gain: sneaking ? 0.015 : 0.045, slideTo: 70 });
   }
 
+  // A guard's footstep, placed in the stereo field: louder as the guard
+  // nears, panned toward the side the guard is on, so you can hear a
+  // patrol coming around a corner before its cone swings into view.
+  // distance is in world pixels; pan is -1 (left) .. 1 (right).
+  guardStep(distance, pan, variant = 0) {
+    if (!this.enabled) return;
+    if (distance > 540) return; // beyond earshot
+    const ctx = this.ensure();
+    if (!ctx) return;
+    if (!this.noiseBuffer) {
+      const len = Math.floor(ctx.sampleRate * 0.09);
+      this.noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    }
+    const t0 = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420 + (variant % 3) * 90;
+    const g = ctx.createGain();
+    const loud = Math.max(0.004, 0.13 * (1 - distance / 560));
+    g.gain.setValueAtTime(loud, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.09);
+    let out = g;
+    if (ctx.createStereoPanner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-0.85, Math.min(0.85, pan));
+      g.connect(panner);
+      out = panner;
+    }
+    src.connect(filter).connect(g);
+    out.connect(ctx.destination);
+    src.start(t0);
+    src.stop(t0 + 0.12);
+  }
+
   suspicious() { this.tone(520, 0.12, { type: 'triangle', gain: 0.07, slideTo: 680 }); }
 
   alert() {

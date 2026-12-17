@@ -56,25 +56,74 @@ function drawExit(ctx, px, py, t, open) {
   const pulse = 0.5 + 0.5 * Math.sin(t * 3.2);
   ctx.save();
   if (open) {
-    const glow = ctx.createRadialGradient(px + 20, py + 20, 4, px + 20, py + 20, 46);
-    glow.addColorStop(0, `rgba(57,230,163,${0.35 + 0.2 * pulse})`);
+    const glow = ctx.createRadialGradient(px + 20, py + 20, 4, px + 20, py + 20, 52);
+    glow.addColorStop(0, `rgba(57,230,163,${0.42 + 0.22 * pulse})`);
     glow.addColorStop(1, 'rgba(57,230,163,0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(px - 26, py - 26, TILE + 52, TILE + 52);
+    ctx.fillRect(px - 32, py - 32, TILE + 64, TILE + 64);
   }
-  ctx.fillStyle = open ? '#0f5136' : '#2a3352';
-  roundRect(ctx, px + 3, py + 3, TILE - 6, TILE - 6, 6);
+  // Big, high-contrast sign: readable even when the screenshot is shrunk.
+  ctx.fillStyle = open ? '#0d5c3a' : '#3a4670';
+  roundRect(ctx, px + 2, py + 2, TILE - 4, TILE - 4, 7);
   ctx.fill();
-  ctx.strokeStyle = open ? COLORS.exit : COLORS.exitLocked;
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = open ? '#5ff2b6' : '#b9c8f2';
+  ctx.lineWidth = 3;
   ctx.stroke();
-  ctx.fillStyle = open ? '#b8ffe0' : '#93a4c9';
-  ctx.font = 'bold 11px "Trebuchet MS", sans-serif';
+  ctx.fillStyle = open ? '#d8fff0' : '#e6edff';
+  ctx.font = 'bold 14px "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('EXIT', px + 20, py + 15);
-  ctx.font = '13px sans-serif';
-  ctx.fillText(open ? '🚪' : '🔒', px + 20, py + 29);
+  ctx.fillText('EXIT', px + 20, py + 14);
+  ctx.font = '17px sans-serif';
+  ctx.fillText(open ? '🚪' : '🔒', px + 20, py + 30);
+  ctx.restore();
+}
+
+// Exit beacon, drawn above the floor once the jewel is lifted: a column of
+// green light with expanding rings, so "escape is open" reads at a glance
+// from anywhere in the gallery. Locked exits get a small steady marker.
+function drawExitBeacon(ctx, level, t) {
+  if (!level.exit) return;
+  const cx = level.exit.tx * TILE + TILE / 2;
+  const cy = level.exit.ty * TILE + TILE / 2;
+  ctx.save();
+  if (level.exitOpen) {
+    // light column rising from the doorway
+    const beam = ctx.createLinearGradient(cx, cy - 86, cx, cy + 10);
+    beam.addColorStop(0, 'rgba(95,242,182,0)');
+    beam.addColorStop(1, 'rgba(95,242,182,0.46)');
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, cy + 8);
+    ctx.lineTo(cx - 20, cy - 86);
+    ctx.lineTo(cx + 20, cy - 86);
+    ctx.lineTo(cx + 9, cy + 8);
+    ctx.closePath();
+    ctx.fill();
+    // two pulsing rings spreading across the floor
+    for (let i = 0; i < 2; i++) {
+      const phase = (t * 0.55 + i * 0.5) % 1;
+      const r = 16 + phase * 56;
+      ctx.strokeStyle = `rgba(95,242,182,${0.8 * (1 - phase)})`;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 6, r, r * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(216,255,240,0.9)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 6, 17, 8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = 'rgba(185,200,242,0.55)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 6, 18, 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   ctx.restore();
 }
 
@@ -159,6 +208,55 @@ function drawCover(ctx, kind, px, py) {
   ctx.restore();
 }
 
+// Patrol routes, drawn faintly on the floor under the cones: dashed lines
+// through each guard's waypoints (closed for loops), a dot on every
+// waypoint, and for lookouts a thin arc marking the sweep they scan.
+// Learning these routes is the game, so the floor itself teaches them.
+function drawPatrolRoutes(ctx, guards) {
+  ctx.save();
+  ctx.lineWidth = 2;
+  for (const g of guards) {
+    if (g.sweep) {
+      const a0 = g.sweep.base + g.sweep.from;
+      const a1 = g.sweep.base + g.sweep.to;
+      ctx.strokeStyle = 'rgba(150,190,255,0.38)';
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, 58, a0, a1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(150,190,255,0.20)';
+      ctx.beginPath();
+      ctx.moveTo(g.x, g.y);
+      ctx.lineTo(g.x + Math.cos(a0) * 58, g.y + Math.sin(a0) * 58);
+      ctx.moveTo(g.x, g.y);
+      ctx.lineTo(g.x + Math.cos(a1) * 58, g.y + Math.sin(a1) * 58);
+      ctx.stroke();
+      continue;
+    }
+    if (!g.waypoints || g.waypoints.length < 2) continue;
+    ctx.strokeStyle = 'rgba(150,190,255,0.34)';
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(g.waypoints[0].x, g.waypoints[0].y);
+    for (let i = 1; i < g.waypoints.length; i++) ctx.lineTo(g.waypoints[i].x, g.waypoints[i].y);
+    if (g.style === 'loop') ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (const wp of g.waypoints) {
+      ctx.fillStyle = 'rgba(190,215,255,0.55)';
+      ctx.beginPath();
+      ctx.arc(wp.x, wp.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(20,32,80,0.65)';
+      ctx.beginPath();
+      ctx.arc(wp.x, wp.y, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 function drawCone(ctx, level, guard) {
   const pts = conePolygon(level, guard);
   const alert = guard.state !== 'calm' || guard.alert > 0.05;
@@ -183,42 +281,87 @@ function drawCone(ctx, level, guard) {
   ctx.restore();
 }
 
+// Top-down character with readable facing: broad shoulders, a head pushed
+// toward the facing side, then a guard's peaked cap or the thief's mask
+// and trailing scarf. Drawn in local space where +x is "forward".
 function drawPerson(ctx, x, y, angle, coat, skin, r, bob, sneaking, isGuard) {
   ctx.save();
   ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(4,8,24,0.4)';
+  ctx.fillStyle = 'rgba(4,8,24,0.42)';
   ctx.beginPath();
-  ctx.ellipse(1, r * 0.85, r * 0.9, r * 0.32, 0, 0, Math.PI * 2);
+  ctx.ellipse(1, r * 0.9, r * 0.95, r * 0.34, 0, 0, Math.PI * 2);
   ctx.fill();
   const squash = sneaking ? 0.88 : 1;
   ctx.scale(1, squash);
   ctx.translate(0, bob);
-  // body
+  ctx.rotate(angle);
+  ctx.strokeStyle = 'rgba(6,10,30,0.6)';
+  ctx.lineWidth = 2;
+  // shoulders: two bumps either side of the body, wider than the torso
   ctx.fillStyle = coat;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(-r * 0.08, side * r * 0.82, r * 0.46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // torso
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(6,10,30,0.55)';
-  ctx.lineWidth = 2;
   ctx.stroke();
-  // facing wedge (nose / cap brim)
+  // chest shading so the front reads against the back
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.beginPath();
+  ctx.arc(r * 0.18, 0, r * 0.62, -1.15, 1.15);
+  ctx.closePath();
+  ctx.fill();
+  // head, offset forward
+  const hx = r * 0.52;
   ctx.fillStyle = skin;
   ctx.beginPath();
-  ctx.arc(Math.cos(angle) * r * 0.55, Math.sin(angle) * r * 0.55, r * 0.42, 0, Math.PI * 2);
+  ctx.arc(hx, 0, r * 0.44, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  if (isGuard) { // cap stripe
-    ctx.strokeStyle = '#ffd76a';
-    ctx.lineWidth = 2.5;
+  if (isGuard) {
+    // peaked cap: navy dome + brim sticking out over the face + gold badge
+    ctx.fillStyle = '#27335f';
     ctx.beginPath();
-    ctx.arc(Math.cos(angle) * r * 0.55, Math.sin(angle) * r * 0.55, r * 0.42, angle - 1.1, angle + 1.1);
+    ctx.arc(hx, 0, r * 0.47, -Math.PI * 0.62, Math.PI * 0.62);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
-  } else { // thief mask band
+    ctx.beginPath();
+    ctx.ellipse(hx + r * 0.44, 0, r * 0.30, r * 0.40, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffd76a';
+    ctx.beginPath();
+    ctx.arc(hx + r * 0.10, 0, r * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // thief: dark mask band with eye slits + a bright scarf trailing behind
+    ctx.fillStyle = '#ff6b9d';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.55, -r * 0.30);
+    ctx.lineTo(-r * 1.35, -r * 0.55);
+    ctx.lineTo(-r * 1.05, 0);
+    ctx.lineTo(-r * 1.35, r * 0.55);
+    ctx.lineTo(-r * 0.55, r * 0.30);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
     ctx.strokeStyle = '#123332';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 3.4;
     ctx.beginPath();
-    ctx.arc(Math.cos(angle) * r * 0.55, Math.sin(angle) * r * 0.55, r * 0.42, angle - 0.9, angle + 0.9);
+    ctx.arc(hx, 0, r * 0.44, -0.95, 0.95);
     ctx.stroke();
+    ctx.fillStyle = '#123332';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(hx + r * 0.30, side * r * 0.17, r * 0.07, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -285,6 +428,31 @@ function drawJewel(ctx, jewel, t) {
   glow.addColorStop(1, 'rgba(255,215,106,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(jewel.x - 40, jewel.y - 40, 80, 80);
+  // pedestal light ring on the floor + orbiting sparkles, so the prize
+  // glitters from across the room
+  ctx.strokeStyle = `rgba(255,215,106,${0.55 + 0.3 * pulse})`;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.ellipse(jewel.x, jewel.y + 13, 22 + 3 * pulse, 8 + pulse, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#fff3b0';
+  for (let i = 0; i < 4; i++) {
+    const a = t * 1.7 + (i * Math.PI) / 2;
+    const sx = jewel.x + Math.cos(a) * 24;
+    const sy = jewel.y + Math.sin(a) * 13 - 6;
+    const s = 2.2 + 1.6 * Math.abs(Math.sin(t * 3 + i * 1.7));
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - s * 1.8);
+    ctx.lineTo(sx + s * 0.45, sy - s * 0.45);
+    ctx.lineTo(sx + s * 1.8, sy);
+    ctx.lineTo(sx + s * 0.45, sy + s * 0.45);
+    ctx.lineTo(sx, sy + s * 1.8);
+    ctx.lineTo(sx - s * 0.45, sy + s * 0.45);
+    ctx.lineTo(sx - s * 1.8, sy);
+    ctx.lineTo(sx - s * 0.45, sy - s * 0.45);
+    ctx.closePath();
+    ctx.fill();
+  }
   // display case
   ctx.fillStyle = 'rgba(160,190,255,0.16)';
   roundRect(ctx, jewel.x - 15, jewel.y - 15, 30, 30, 5);
@@ -446,10 +614,12 @@ export function drawScene(ctx, s) {
   ctx.translate(view.ox, view.oy);
   ctx.scale(view.scale, view.scale);
   drawTiles(ctx, level, t);
+  drawPatrolRoutes(ctx, s.guards);
   for (const g of s.guards) drawCone(ctx, level, g);
   drawCoins(ctx, s.coins, t);
   drawJewel(ctx, s.jewel, t);
   drawWallsAndCover(ctx, level);
+  drawExitBeacon(ctx, level, t);
   for (const g of s.guards) drawGuard(ctx, g, t);
   drawPlayer(ctx, s.player, t);
   drawParticles(ctx, s.particles);
