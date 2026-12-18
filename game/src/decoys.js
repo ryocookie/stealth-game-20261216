@@ -22,6 +22,40 @@ export function makeDecoySystem() {
   };
 }
 
+function inBounds(level, tx, ty) {
+  return tx >= 0 && ty >= 0 && tx < level.w && ty < level.h;
+}
+
+// Nearest open floor to a world point, as a pixel position. Used when
+// every sampled landing point is inside furniture, so the coin still
+// ends up somewhere a guard can walk to instead of inside a wall.
+function nearestOpenSpot(level, x, y) {
+  const startTx = Math.floor(x / TILE);
+  const startTy = Math.floor(y / TILE);
+  if (inBounds(level, startTx, startTy) && !isSolid(level, startTx, startTy)) {
+    return { x, y };
+  }
+  const seen = new Set([`${startTx},${startTy}`]);
+  const queue = [{ tx: startTx, ty: startTy }];
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    if (inBounds(level, cur.tx, cur.ty) && !isSolid(level, cur.tx, cur.ty)) {
+      return { x: cur.tx * TILE + TILE / 2, y: cur.ty * TILE + TILE / 2 };
+    }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cur.tx + dx;
+      const ny = cur.ty + dy;
+      if (!inBounds(level, nx, ny) || seen.has(`${nx},${ny}`)) continue;
+      seen.add(`${nx},${ny}`);
+      queue.push({ tx: nx, ty: ny });
+    }
+  }
+  // No open tile exists in the level at all; keep the throw point so the
+  // caller still gets finite coordinates.
+  return { x, y };
+}
+
 function landingSpot(level, fromX, fromY, toX, toY) {
   // Step back from the wanted point until the coin rests on open floor.
   const steps = 24;
@@ -29,9 +63,15 @@ function landingSpot(level, fromX, fromY, toX, toY) {
     const t = i / steps;
     const x = fromX + (toX - fromX) * t;
     const y = fromY + (toY - fromY) * t;
-    if (!isSolid(level, Math.floor(x / TILE), Math.floor(y / TILE))) return { x, y };
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    if (!inBounds(level, tx, ty)) continue;
+    if (!isSolid(level, tx, ty)) return { x, y };
   }
-  return { x: fromX, y: fromY };
+  // Every sample was solid or out of bounds. Fall back to the nearest
+  // open tile around the thrower (the thrower's own tile is open in
+  // normal play, but never assume it).
+  return nearestOpenSpot(level, fromX, fromY);
 }
 
 // Throw toward a world point (right-click) or straight ahead (Q/F, when no
@@ -52,11 +92,13 @@ export function throwDecoy(sys, level, player, toward = null) {
 // Advance the airborne coin; on landing, bait the nearest guard in earshot.
 // Returns {landed: {x, y}, baited: guard|null} on the landing frame, else null.
 export function updateDecoys(sys, dt, guards, level) {
-  for (const coin of sys.landed) coin.age += dt;
+  // A negative or non-finite step must never rewind coin ages or flight.
+  const step = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+  for (const coin of sys.landed) coin.age += step;
   sys.landed = sys.landed.filter((c) => c.age < 14);
   if (!sys.flying) return null;
   const f = sys.flying;
-  f.t += dt / DECOY_FLIGHT_SECONDS;
+  f.t += step / DECOY_FLIGHT_SECONDS;
   const k = Math.min(1, f.t);
   f.x = f.fromX + (f.toX - f.fromX) * k;
   f.y = f.fromY + (f.toY - f.fromY) * k;

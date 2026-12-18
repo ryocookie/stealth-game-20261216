@@ -69,14 +69,21 @@ export function conePolygon(level, guard) {
 export function findPath(level, fromX, fromY, toX, toY) {
   const start = tileOf(fromX, fromY);
   let goal = tileOf(toX, toY);
+  let remapped = false;
   if (isSolid(level, goal.tx, goal.ty)) {
     goal = nearestOpenTile(level, goal.tx, goal.ty) ?? start;
+    remapped = true;
   }
+  // The exact target point is only a valid final waypoint when its tile
+  // is open. A remapped goal ends on the open tile's centre instead, so
+  // the guard never tries to walk into the furniture.
+  const finalPoint = remapped ? tileCenter(goal.tx, goal.ty) : { x: toX, y: toY };
   const key = (tx, ty) => `${tx},${ty}`;
   const prev = new Map([[key(start.tx, start.ty), null]]);
   const queue = [start];
-  while (queue.length > 0) {
-    const cur = queue.shift();
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
     if (cur.tx === goal.tx && cur.ty === goal.ty) break;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = cur.tx + dx;
@@ -86,7 +93,7 @@ export function findPath(level, fromX, fromY, toX, toY) {
       queue.push({ tx: nx, ty: ny });
     }
   }
-  if (!prev.has(key(goal.tx, goal.ty))) return [{ x: toX, y: toY }];
+  if (!prev.has(key(goal.tx, goal.ty))) return [finalPoint];
   const tiles = [];
   let cur = goal;
   while (cur) {
@@ -95,20 +102,26 @@ export function findPath(level, fromX, fromY, toX, toY) {
   }
   tiles.reverse();
   const pts = tiles.slice(1).map((t) => tileCenter(t.tx, t.ty));
-  pts.push({ x: toX, y: toY });
+  if (!remapped) {
+    pts.push(finalPoint);
+  } else if (pts.length === 0) {
+    pts.push(finalPoint);
+  }
   return pts;
 }
 
 function nearestOpenTile(level, tx, ty) {
+  const inBounds = (x, y) => x >= 0 && y >= 0 && x < level.w && y < level.h;
   const seen = new Set([`${tx},${ty}`]);
   const queue = [{ tx, ty }];
-  while (queue.length > 0) {
-    const cur = queue.shift();
-    if (!isSolid(level, cur.tx, cur.ty)) return cur;
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    if (inBounds(cur.tx, cur.ty) && !isSolid(level, cur.tx, cur.ty)) return cur;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = cur.tx + dx;
       const ny = cur.ty + dy;
-      if (seen.has(`${nx},${ny}`)) continue;
+      if (!inBounds(nx, ny) || seen.has(`${nx},${ny}`)) continue;
       seen.add(`${nx},${ny}`);
       queue.push({ tx: nx, ty: ny });
     }
@@ -142,7 +155,7 @@ export function makeGuard(def, index) {
     stepAcc: 0,
     prevX: 0, prevY: 0,
     sweep: def.style === 'lookout'
-      ? { base: def.base ?? 0, from: def.from ?? -0.8, to: def.to ?? 0.8, period: def.period ?? 5, t: Math.random() * 3, post: tileCenter(def.at[0], def.at[1]) }
+      ? { base: def.base ?? 0, from: def.from ?? -0.8, to: def.to ?? 0.8, period: Number.isFinite(def.period) && def.period > 0 ? def.period : 5, t: Math.random() * 3, post: tileCenter(def.at[0], def.at[1]) }
       : null,
   };
   if (def.style === 'lookout') {
@@ -225,6 +238,12 @@ function beginReturn(g, level) {
 function patrolStep(g, dt) {
   if (g.style === 'lookout') {
     g.sweep.t += dt;
+    // A non-positive sweep period has no cycle to advance; hold the
+    // lookout at the middle of its arc instead of dividing by zero.
+    if (!Number.isFinite(g.sweep.period) || g.sweep.period <= 0) {
+      g.angle = g.sweep.base + (g.sweep.from + g.sweep.to) / 2;
+      return;
+    }
     const k = (Math.sin((g.sweep.t / g.sweep.period) * Math.PI * 2) + 1) / 2;
     g.angle = g.sweep.base + g.sweep.from + (g.sweep.to - g.sweep.from) * k;
     return;

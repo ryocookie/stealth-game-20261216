@@ -19,9 +19,18 @@ import { sendToInvestigate } from './guards.js';
 // of the cycle; `untilChange` feeds the emitter warning blink in the
 // renderer (emitters flutter just before a dark beam relights).
 export function laserStateAt(laser, clock) {
-  const t = (clock + laser.phase) % laser.period;
-  const lit = t < laser.onSeconds;
-  return { lit, untilChange: lit ? laser.onSeconds - t : laser.period - t };
+  // A beam with a missing or non-positive cycle has no meaningful blink
+  // pattern; treat it as permanently dark rather than dividing by zero.
+  if (!Number.isFinite(laser.period) || laser.period <= 0) {
+    return { lit: false, untilChange: Infinity };
+  }
+  const period = laser.period;
+  const onSeconds = clamp(Number.isFinite(laser.onSeconds) ? laser.onSeconds : 0, 0, period);
+  const phase = Number.isFinite(laser.phase) ? laser.phase : 0;
+  const raw = Number.isFinite(clock) ? clock + phase : phase;
+  const t = ((raw % period) + period) % period;
+  const lit = t < onSeconds;
+  return { lit, untilChange: lit ? onSeconds - t : period - t };
 }
 
 export function makeLaserSystem(level) {
