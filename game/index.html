@@ -3,35 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Moonlit Museum Heist — a tiny stealth game</title>
+<title>Moonlit Museum Heist v3 — 4 Wings · 17 Guards · 10 Laser Traps · Decoy Coins</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
-    justify-content: flex-start; gap: 8px; padding: 12px 12px 20px;
+    justify-content: flex-start; gap: 10px; padding: 0 0 18px;
     background: radial-gradient(1200px 700px at 50% -10%, #23356e 0%, #101a3d 45%, #070d24 100%);
     color: #eef2ff; font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
   }
-  h1 { margin: 0; font-size: 26px; letter-spacing: .04em; text-shadow: 0 2px 18px rgba(90,140,255,.45); }
-  h1 .moon { color: #ffd76a; }
-  .tag { margin: 0; color: #aebdf5; font-size: 14px; }
-  /* Fit the whole stage inside the viewport height too, so the bottom of
-     the gallery (and its EXIT) is never cropped on shorter windows. */
-  #stage { position: relative; width: min(1280px, 96vw, calc((100vh - 118px) * 16 / 9)); }
+  /* The stage fills the window at 16:9 so the whole gallery — cones, lasers,
+     jewel and EXIT — is always in frame, screenshots included. */
+  #stage { position: relative; width: min(100vw, calc(100vh * 16 / 9)); }
   canvas {
-    display: block; width: 100%; height: auto; border-radius: 14px;
-    border: 2px solid #3b4f9e; box-shadow: 0 24px 70px rgba(0,0,0,.55), 0 0 0 6px rgba(24,36,86,.6);
-    background: #0b1430;
+    display: block; width: 100%; height: auto;
+    border-bottom: 2px solid #3b4f9e; background: #0b1430;
   }
   #overlay {
     position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 12px; text-align: center; padding: 24px;
-    background: rgba(5,9,26,.62); border-radius: 14px; backdrop-filter: blur(2px);
+    justify-content: center; gap: 10px; text-align: center; padding: 24px;
+    background: rgba(5,9,26,.60); backdrop-filter: blur(2px);
   }
   #overlay.hidden { display: none; }
-  #overlay h2 { margin: 0; font-size: 34px; letter-spacing: .03em; }
-  #overlay p { margin: 0; max-width: 640px; color: #c9d4ff; line-height: 1.55; font-size: 16px; white-space: pre-line; }
+  #overlay h2 { margin: 0; font-size: 38px; letter-spacing: .03em; text-shadow: 0 2px 18px rgba(90,140,255,.5); }
+  #overlay-stats {
+    margin: 0; font-size: 19px; font-weight: 700; letter-spacing: .06em; color: #ffd76a;
+    text-shadow: 0 1px 10px rgba(255,201,60,.35);
+  }
+  #overlay-twist { margin: 0; font-size: 16px; font-style: italic; color: #a8f0d1; }
+  #overlay-text { margin: 0; max-width: 660px; color: #c9d4ff; line-height: 1.55; font-size: 15px; white-space: pre-line; }
   #overlay-button {
     font: inherit; font-size: 18px; font-weight: 700; cursor: pointer;
     color: #1b1402; background: linear-gradient(#ffe89a, #ffc93c); border: 0; border-radius: 999px;
@@ -45,13 +46,16 @@
   }
   .levels button:hover { background: #243478; }
   .levels button:disabled { opacity: .45; cursor: default; }
-  .bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  .bar button {
-    font: inherit; font-size: 14px; cursor: pointer; color: #e6ebff;
-    background: #18245c; border: 1px solid #3c4e9c; border-radius: 999px; padding: 7px 16px;
+  #controls {
+    position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end;
   }
-  .bar button:hover { background: #223174; }
-  .help { color: #93a4e8; font-size: 13px; text-align: center; line-height: 1.6; max-width: 900px; }
+  #controls button {
+    font: inherit; font-size: 13px; cursor: pointer; color: #e6ebff;
+    background: rgba(24,36,92,.88); border: 1px solid #3c4e9c; border-radius: 999px; padding: 6px 13px;
+  }
+  #controls button:hover { background: #223174; }
+  #decoy-button { border-color: #b8860b; color: #ffe9a8; }
+  .help { color: #93a4e8; font-size: 13px; text-align: center; line-height: 1.6; max-width: 980px; padding: 0 12px; }
   kbd {
     background: #1c2966; border: 1px solid #43579f; border-bottom-width: 3px; border-radius: 5px;
     padding: 0 6px; font-family: inherit; font-size: 12px; color: #fff;
@@ -59,26 +63,28 @@
 </style>
 </head>
 <body>
-  <h1><span class="moon">🌙</span> Moonlit Museum Heist</h1>
-  <p class="tag">Slip past the guards, lift the Star Jewel, and vanish through the exit — unseen.</p>
   <div id="stage">
     <canvas id="game-canvas" width="1280" height="720"></canvas>
     <div id="overlay">
-      <h2 id="overlay-title">Moonlit Museum Heist</h2>
+      <h2 id="overlay-title">🌙 Moonlit Museum Heist</h2>
+      <p id="overlay-stats">4 Wings · 17 Guards · 10 Laser Traps · 3 Decoy Coins per Wing</p>
+      <p id="overlay-twist">Slip past vision cones, trip no lasers, and bait guards with decoy coins.</p>
       <p id="overlay-text"></p>
       <button id="overlay-button" type="button">Start the heist</button>
       <div class="levels" id="level-buttons"></div>
     </div>
-  </div>
-  <div class="bar">
-    <button id="pause-button" type="button">Pause (P)</button>
-    <button id="restart-button" type="button">Restart level (R)</button>
-    <button id="sound-button" type="button">Sound: on (M)</button>
+    <div id="controls">
+      <button id="decoy-button" type="button">🪙 Throw decoy (Q)</button>
+      <button id="pause-button" type="button">Pause (P)</button>
+      <button id="restart-button" type="button">Restart (R)</button>
+      <button id="sound-button" type="button">Sound: on (M)</button>
+    </div>
   </div>
   <p class="help">
     Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys · hold <kbd>Shift</kbd> to sneak (slower, harder to spot) ·
-    click to walk there · <kbd>R</kbd> restart · <kbd>P</kbd> pause · <kbd>M</kbd> mute.<br>
-    Yellow cones are guard vision. Walls, crates, statues and plants block sight — hide behind cover,
+    click to walk there · <kbd>Q</kbd>/<kbd>F</kbd> or right-click throws a decoy coin · <kbd>R</kbd> restart · <kbd>P</kbd> pause · <kbd>M</kbd> mute.<br>
+    Yellow cones are guard vision — walls, crates, statues and plants block sight. Red laser beams blink on and off:
+    cross only while dark, or the alarm sends guards running. Toss a decoy coin to pull a guard off patrol,
     grab the 💎 Star Jewel, then reach the glowing EXIT.
   </p>
 <script type="module" src="src/main.js"></script>

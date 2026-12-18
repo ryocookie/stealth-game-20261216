@@ -1,15 +1,22 @@
-// Moonlit Museum Heist — game loop and state.
-// You are a cat burglar in a moonlit museum: cross each gallery, lift the
-// Star Jewel from its case, and reach the EXIT without a guard's detection
-// meter filling up. Walls, crates, statues and plants block sight, so the
-// whole game is about reading patrols and timing dashes between cover.
+// Moonlit Museum Heist v3 — game loop and state.
+//
+// You are a cat burglar working four wings of a moonlit museum. Each wing
+// holds one Star Jewel: lift it and slip out the EXIT unseen. Guards patrol
+// with flashlight cones that cover and walls clip honestly; laser traps
+// blink across the doorways and scream when crossed; and a pocketful of
+// decoy coins can pull a guard off its route at the perfect moment.
+//
+// 4 Wings · 17 Guards · 10 Laser Traps · 3 Decoy Coins per Wing
+// Slip past vision cones, trip no lasers, and bait guards with decoy coins.
 
 import {
-  VIEW_W, VIEW_H, TILE, PLAYER_R, PLAYER_SPEED, SNEAK_SPEED, PLAYER_ACCEL,
-  CAUGHT_AT, SCORE, clamp, dist,
+  VIEW_W, VIEW_H, TILE, PLAYER_R, PLAYER_SPEED, SNEAK_SPEED, PLAYER_TURN_SMOOTH,
+  CAUGHT_AT, SCORE, DECOYS_PER_WING, LASER_TRIP_DETECTION, clamp, dist,
 } from './config.js';
-import { LEVELS, parseLevel, isSolid } from './levels.js';
-import { makeGuard, updateGuard, canSee, tileCenter } from './guards.js';
+import { LEVELS, STATS, statsLine, TWIST_LINE, parseLevel, isSolid } from './levels.js';
+import { makeGuard, updateGuard, canSee, sendToInvestigate, tileCenter } from './guards.js';
+import { makeLaserSystem, updateLasers, laserStateAt, alarmActive } from './lasers.js';
+import { makeDecoySystem, throwDecoy, updateDecoys, placeLandedDecoy } from './decoys.js';
 import { Input } from './input.js';
 import { SoundBank } from './sound.js';
 import { computeView, toWorld, drawScene } from './render.js';
@@ -18,10 +25,13 @@ const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 const overlay = document.getElementById('overlay');
 const overlayTitle = document.getElementById('overlay-title');
+const overlayStats = document.getElementById('overlay-stats');
+const overlayTwist = document.getElementById('overlay-twist');
 const overlayText = document.getElementById('overlay-text');
 const overlayButton = document.getElementById('overlay-button');
 const levelButtons = document.getElementById('level-buttons');
 const soundButton = document.getElementById('sound-button');
+const decoyButton = document.getElementById('decoy-button');
 
 const input = new Input(canvas, VIEW_W, VIEW_H);
 const sound = new SoundBank();
@@ -32,11 +42,13 @@ const SHOT = params.get('shot'); // deterministic screenshot scenes
 const game = {
   mode: 'title', // title | playing | paused | caught | clear | victory
   levelIndex: 0,
-  unlocked: 1,   // how many levels are selectable
+  unlocked: 1,
   level: null,
   view: null,
   player: null,
   guards: [],
+  lasers: null,
+  decoys: null,
   jewel: null,
   coins: [],
   particles: [],
@@ -52,7 +64,9 @@ const game = {
   stepTimer: 0,
   lockedHintAt: -9,
   suspiciousPinged: false,
+  decoyHinted: false,
   shotFrozen: false,
+  lastClear: null,
 };
 
 // ---------- level setup ----------
@@ -66,13 +80,13 @@ function loadLevel(index, keepScore = false) {
     x: start.x, y: start.y, vx: 0, vy: 0, angle: 0,
     moving: false, sneaking: false, hasJewel: false, walkPhase: 0,
   };
-  game.guards = game.level.guards.map((g, i) => makeGuard(g, i));
-  for (const g of game.guards) { g.stepAcc = 0; g.prevX = g.x; g.prevY = g.y; }
+  game.guards = game.level.guards.map((def, i) => makeGuard(def, i));
+  game.lasers = makeLaserSystem(game.level);
+  game.decoys = makeDecoySystem();
   game.jewel = game.level.jewel
     ? { ...tileCenter(game.level.jewel.tx, game.level.jewel.ty), taken: false }
     : null;
   game.coins = game.level.coins.map((c) => ({ ...tileCenter(c.tx, c.ty), taken: false }));
-  game.level.exitOpen = false;
   game.particles = [];
   game.time = 0;
   game.timesSeen = 0;
@@ -81,7 +95,8 @@ function loadLevel(index, keepScore = false) {
   game.suspiciousPinged = false;
   if (!keepScore) { game.score = 0; game.totalTime = 0; }
   game.levelStartScore = game.score;
-  showBanner(`${game.level.name} — steal the 💎, reach EXIT`);
+  const laserNote = game.lasers.beams.length > 0 ? ` · ${game.lasers.beams.length} laser traps` : '';
+  showBanner(`${game.level.name} — steal the 💎, reach EXIT${laserNote}`);
 }
 
 function showBanner(text, ttl = 3.2) {
@@ -100,12 +115,10 @@ function burst(x, y, color, n = 16, speed = 130) {
   }
 }
 
-// ---------- collision ----------
+// ---------- movement ----------
 
 function circleHitsSolid(x, y, r) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
-  // Clamp the tile window to the level; tiles outside the map are walls
-  // (tileAt also returns '#' out of bounds), so the edge still collides.
   const minTx = Math.max(-1, Math.floor((x - r) / TILE));
   const maxTx = Math.min(game.level.w, Math.floor((x + r) / TILE));
   const minTy = Math.max(-1, Math.floor((y - r) / TILE));
@@ -137,7 +150,7 @@ function movePlayer(dt) {
   const speed = p.sneaking ? SNEAK_SPEED : PLAYER_SPEED;
   const wantVx = len > 0 ? (dx / len) * speed : 0;
   const wantVy = len > 0 ? (dy / len) * speed : 0;
-  const k = clamp((PLAYER_ACCEL * dt) / Math.max(1, speed), 0, 1);
+  const k = clamp(PLAYER_TURN_SMOOTH * dt, 0, 1);
   p.vx += (wantVx - p.vx) * k;
   p.vy += (wantVy - p.vy) * k;
   p.moving = Math.hypot(p.vx, p.vy) > 14;
@@ -156,6 +169,35 @@ function movePlayer(dt) {
       game.stepTimer = p.sneaking ? 0.42 : 0.27;
     }
   }
+}
+
+// ---------- decoys and lasers ----------
+
+function tryThrowDecoy() {
+  if (game.mode !== 'playing' || game.shotFrozen) return;
+  const target = input.takeDecoyTarget();
+  const toward = target ? toWorld(game.view, target.x, target.y) : null;
+  if (throwDecoy(game.decoys, game.level, game.player, toward)) {
+    sound.decoyThrow();
+  } else {
+    sound.decoyEmpty();
+    if (game.decoys.left <= 0) showBanner('🪙 No decoy coins left in this wing!', 2.0);
+  }
+}
+
+function onDecoyLanded(event) {
+  sound.decoyClink();
+  burst(event.landed.x, event.landed.y, '#ffe27a', 10, 100);
+  if (event.baited && !game.decoyHinted) {
+    game.decoyHinted = true;
+    showBanner('🪙 Clink! A guard is coming to look — slip past now!', 2.6);
+  }
+}
+
+function onLaserTrip(trip) {
+  sound.laserTrip();
+  burst(trip.x, trip.y, '#ff5252', 22, 170);
+  showBanner('🚨 LASER TRIPPED! Guards are coming — break away!', 2.6);
 }
 
 // ---------- objectives ----------
@@ -197,14 +239,17 @@ function clearLevel() {
   const timeBonus = Math.max(0, Math.round((game.level.par - game.time) * SCORE.perSecondSaved));
   const ghost = !game.everSuspicious && game.timesSeen === 0;
   const unseen = game.timesSeen === 0;
-  game.score += SCORE.levelClear + timeBonus + (ghost ? SCORE.ghostBonus : unseen ? SCORE.unseenBonus : 0);
+  const cleanHands = game.lasers.trips === 0;
+  game.score += SCORE.levelClear + timeBonus
+    + (ghost ? SCORE.ghostBonus : unseen ? SCORE.unseenBonus : 0)
+    + (cleanHands ? SCORE.cleanHandsBonus : 0);
   game.totalTime += game.time;
   sound.clear();
   const e = tileCenter(game.level.exit.tx, game.level.exit.ty);
   burst(e.x, e.y, '#39e6a3', 34, 190);
   burst(game.player.x, game.player.y, '#ffe9a8', 20, 140);
   game.unlocked = Math.max(game.unlocked, Math.min(LEVELS.length, game.levelIndex + 2));
-  game.lastClear = { timeBonus, ghost, unseen, time: game.time };
+  game.lastClear = { timeBonus, ghost, unseen, cleanHands, time: game.time, trips: game.lasers.trips };
   if (game.levelIndex >= LEVELS.length - 1) {
     game.mode = 'victory';
     showVictory();
@@ -214,11 +259,11 @@ function clearLevel() {
   }
 }
 
-function rankFor(score, totalTime, seen) {
-  if (seen === 0 && score >= 4200) return 'S — Phantom of the Museum';
-  if (score >= 3400) return 'A — Master Thief';
-  if (score >= 2500) return 'B — Smooth Operator';
-  if (score >= 1600) return 'C — Lucky Burglar';
+function rankFor(score, seen) {
+  if (seen === 0 && score >= 7800) return 'S — Phantom of the Museum';
+  if (score >= 6200) return 'A — Master Thief';
+  if (score >= 4600) return 'B — Smooth Operator';
+  if (score >= 3000) return 'C — Lucky Burglar';
   return 'D — Noisy but out';
 }
 
@@ -226,6 +271,8 @@ function rankFor(score, totalTime, seen) {
 
 function setOverlay(title, text, buttonLabel, showLevels = false) {
   overlayTitle.textContent = title;
+  overlayStats.textContent = statsLine();
+  overlayTwist.textContent = TWIST_LINE;
   overlayText.textContent = text;
   overlayButton.textContent = buttonLabel;
   overlay.classList.remove('hidden');
@@ -242,15 +289,22 @@ function setOverlay(title, text, buttonLabel, showLevels = false) {
   }
 }
 
-function hideOverlay() { overlay.classList.add('hidden'); }
+function hideOverlay() {
+  overlay.classList.add('hidden');
+}
+
+function fmtClock(sec) {
+  return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+}
 
 function showTitle() {
   game.mode = 'title';
   setOverlay(
     '🌙 Moonlit Museum Heist',
-    'Three galleries. One Star Jewel each. Guards everywhere.\n' +
-    'Stay out of the yellow vision cones — hide behind crates, statues and plants, ' +
-    'hold Shift to sneak, and slip out the EXIT with the jewel.\n' +
+    'Four wings. One Star Jewel each. Guards, cones and laser beams everywhere.\n' +
+    'Stay out of the yellow vision cones — hide behind crates, statues and plants, hold Shift to sneak. ' +
+    'Red laser beams blink: cross only while dark, or the alarm sends guards running. ' +
+    'Toss a decoy coin (Q, or right-click) to pull a guard off patrol, then slip out the EXIT with the jewel.\n' +
     'If a detection meter fills, you are caught!',
     'Start the heist',
     true,
@@ -259,29 +313,31 @@ function showTitle() {
 
 function showClear() {
   const c = game.lastClear;
-  const style = c.ghost ? '👻 Ghost! Never even suspected. +600' : c.unseen ? '✨ Unseen bonus +300' : `Spotted ×${game.timesSeen} — still out!`;
-  setOverlay(
-    '🎉 Gallery cleared!',
-    `${game.level.name} — time ${Math.floor(c.time / 60)}:${String(Math.floor(c.time % 60)).padStart(2, '0')} (par ${game.level.par}s, time bonus +${c.timeBonus})\n` +
-    `${style}\nScore so far: ${game.score}`,
-    'Next gallery →',
-  );
+  const lines = [
+    `${game.level.name} — time ${fmtClock(c.time)} (par ${game.level.par}s, time bonus +${c.timeBonus})`,
+    c.ghost ? '👻 Ghost! Never even suspected. +600' : c.unseen ? '✨ Unseen bonus +300' : `Spotted ×${game.timesSeen} — still out!`,
+    c.cleanHands ? '👐 Clean hands — no laser tripped. +200' : `Lasers tripped ×${c.trips} — the beams remember.`,
+    `Score so far: ${game.score} · decoys left: ${game.decoys.left}`,
+  ];
+  setOverlay('🎉 Wing cleared!', lines.join('\n'), 'Next wing →');
 }
 
 function showCaught() {
   setOverlay(
     '🚨 Caught!',
     `A guard spotted you in ${game.level.name}.\n` +
-    'Tip: break line of sight behind cover and let the meter drain, or sneak with Shift to slow it down.',
+    'Tip: break line of sight behind cover and let the meter drain, sneak with Shift to slow it, ' +
+    'time the laser beams, or toss a decoy coin (Q) to pull a guard away.',
     'Try again (R)',
   );
 }
 
 function showVictory() {
-  const rank = rankFor(game.score, game.totalTime, game.timesSeen);
+  const rank = rankFor(game.score, game.timesSeen);
   setOverlay(
     '🏆 The perfect heist!',
-    `All three Star Jewels stolen.\nFinal score: ${game.score} · total time ${Math.floor(game.totalTime / 60)}:${String(Math.floor(game.totalTime % 60)).padStart(2, '0')}\n` +
+    `All ${STATS.wings} Star Jewels stolen — ${STATS.guards} guards outwitted, ${STATS.lasers} laser traps slipped.\n` +
+    `Final score: ${game.score} · total time ${fmtClock(game.totalTime)}\n` +
     `Rank: ${rank}`,
     'Play again',
     true,
@@ -295,6 +351,7 @@ function showPause() {
 function startLevel(index, keepScore) {
   loadLevel(index, keepScore);
   game.mode = 'playing';
+  game.shotFrozen = false;
   hideOverlay();
   sound.ensure();
 }
@@ -310,16 +367,19 @@ overlayButton.addEventListener('click', () => {
 document.getElementById('pause-button').addEventListener('click', () => togglePause());
 document.getElementById('restart-button').addEventListener('click', () => restartLevel());
 soundButton.addEventListener('click', () => toggleSound());
+decoyButton.addEventListener('click', () => tryThrowDecoy());
 
 function togglePause() {
   if (game.mode === 'playing') { game.mode = 'paused'; showPause(); }
   else if (game.mode === 'paused') { game.mode = 'playing'; hideOverlay(); }
 }
+
 function restartLevel() {
   if (game.mode === 'title') return;
   game.score = game.levelStartScore;
   startLevel(game.levelIndex, true);
 }
+
 function toggleSound() {
   const on = sound.toggle();
   soundButton.textContent = on ? 'Sound: on (M)' : 'Sound: off (M)';
@@ -328,6 +388,7 @@ function toggleSound() {
 input.on('pause', togglePause);
 input.on('restart', restartLevel);
 input.on('mute', toggleSound);
+input.on('decoy', tryThrowDecoy);
 input.on('confirm', () => {
   if (game.mode !== 'playing' && !overlay.classList.contains('hidden')) overlayButton.click();
 });
@@ -350,24 +411,30 @@ function update(dt) {
 
   if (game.mode !== 'playing') return;
   game.time += dt;
+  if (game.shotFrozen) return; // screenshot scenes hold their pose
 
-  // Screenshot scenes freeze the player too, so a placed sneak pose and
-  // facing survive to the captured frame instead of being overwritten
-  // by live input.
-  if (!game.shotFrozen) movePlayer(dt);
-  for (const g of game.guards) updateGuard(g, dt, game.level, game.player, game.shotFrozen);
+  movePlayer(dt);
+
+  const decoyEvent = updateDecoys(game.decoys, dt, game.guards, game.level);
+  if (decoyEvent) onDecoyLanded(decoyEvent);
+
+  const trip = updateLasers(game.lasers, dt, game.player, game.guards, game.level);
+  if (trip) onLaserTrip(trip);
+
+  const alertFloor = alarmActive(game.lasers) ? LASER_TRIP_DETECTION : 0;
+  for (const g of game.guards) updateGuard(g, dt, game.level, game.player, false, alertFloor);
+
   // Guard footsteps: every stride-length of patrol movement makes a soft
   // step, panned and faded by where the guard stands relative to you.
-  if (!game.shotFrozen) {
-    for (const g of game.guards) {
-      g.stepAcc += dist(g.prevX, g.prevY, g.x, g.y);
-      g.prevX = g.x; g.prevY = g.y;
-      if (g.stepAcc >= 36) {
-        g.stepAcc = 0;
-        const d = dist(g.x, g.y, game.player.x, game.player.y);
-        const pan = clamp((g.x - game.player.x) / 280, -1, 1);
-        sound.guardStep(d, pan, g.id);
-      }
+  for (const g of game.guards) {
+    g.stepAcc += dist(g.prevX, g.prevY, g.x, g.y);
+    g.prevX = g.x;
+    g.prevY = g.y;
+    if (g.stepAcc >= 36) {
+      g.stepAcc = 0;
+      const d = dist(g.x, g.y, game.player.x, game.player.y);
+      const pan = clamp((g.x - game.player.x) / 280, -1, 1);
+      sound.guardStep(d, pan, g.id);
     }
   }
 
@@ -400,6 +467,8 @@ function sceneState() {
     mode: game.mode,
     player: game.player,
     guards: game.guards,
+    lasers: game.lasers,
+    decoys: game.decoys,
     jewel: game.jewel,
     coins: game.coins,
     particles: game.particles,
@@ -413,6 +482,10 @@ function sceneState() {
     detection: game.detection,
     hasJewel: game.player.hasJewel,
     banner: game.banner,
+    alarm: alarmActive(game.lasers),
+    laserTrips: game.lasers.trips,
+    decoysLeft: game.decoys.left,
+    decoysTotal: DECOYS_PER_WING,
     objective: game.player.hasJewel
       ? 'Objective: reach the glowing EXIT — stay unseen!'
       : 'Objective: steal the 💎 Star Jewel, then escape.',
@@ -431,85 +504,129 @@ function frame(ts) {
 
 // ---------- screenshot scenes (?shot=…) ----------
 // Each scene freezes a hand-placed moment so screenshots are deterministic:
-// guards and the player stand exactly where the story needs them.
+// guards, beams and coins stand exactly where the story needs them.
 
 function placeGuard(g, tx, ty, angle, alert = 0) {
   const c = tileCenter(tx, ty);
-  g.x = c.x; g.y = c.y; g.angle = angle; g.alert = alert;
+  g.x = c.x;
+  g.y = c.y;
+  g.angle = angle;
+  g.alert = alert;
   g.state = alert >= 0.999 ? 'alert' : alert >= 0.35 ? 'suspicious' : 'calm';
-  g.seesPlayer = alert > 0;
+  g.seesPlayer = alert > 0.5;
+  g.mode = 'patrol';
+  g.marker = g.state === 'alert' ? '!' : g.state === 'suspicious' ? '?' : null;
+  g.prevX = g.x;
+  g.prevY = g.y;
+}
+
+function poseInvestigate(g, tx, ty, kind) {
+  const c = tileCenter(tx, ty);
+  sendToInvestigate(g, game.level, c.x, c.y, kind, 2);
+  g.marker = kind === 'alarm' ? '!' : '?';
 }
 
 function placePlayer(tx, ty, angle = 0, sneaking = false, hasJewel = false) {
   const c = tileCenter(tx, ty);
-  game.player.x = c.x; game.player.y = c.y;
+  game.player.x = c.x;
+  game.player.y = c.y;
   game.player.angle = angle;
   game.player.sneaking = sneaking;
   game.player.moving = false;
   game.player.hasJewel = hasJewel;
-  if (hasJewel && game.jewel) { game.jewel.taken = true; game.level.exitOpen = true; }
+  if (hasJewel && game.jewel) {
+    game.jewel.taken = true;
+    game.level.exitOpen = true;
+  }
+}
+
+function refreshLaserFlags(clock) {
+  game.lasers.clock = clock;
+  for (const beam of game.lasers.beams) {
+    const state = laserStateAt(beam, clock);
+    beam.lit = game.lasers.forceLit || state.lit;
+    beam.untilChange = state.untilChange;
+  }
 }
 
 function applyShot(name) {
   game.shotFrozen = true;
-  game.mode = 'playing';
-  hideOverlay();
-  game.score = 1250;
-  game.time = 23;
   if (name === 'cover') {
-    // Cover: The Vault Wing mid-heist — all five guards on patrol, cones
-    // clipped by cover, patrol routes dashed on the floor, jewel glittering
-    // top-right, locked EXIT bottom-right, thief sneaking past a statue.
-    loadLevel(2, true);
-    game.score = 2100; game.time = 58;
-    placeGuard(game.guards[0], 12, 2, 0);
-    placeGuard(game.guards[1], 22, 9, -Math.PI / 2);
-    placeGuard(game.guards[2], 16, 15, Math.PI);
-    placeGuard(game.guards[3], 27, 9, Math.PI);
-    placeGuard(game.guards[4], 10, 9, 0);
-    placePlayer(14, 10, 0.25, true);
-    showBanner('Learn the patrols — slip between the cones', 99);
-  } else if (name === 'hidden') {
-    // The thief crouches behind a crate while a cone washes over it.
+    // The Laser Vault mid-heist: every beam lit, a decoy coin baiting the
+    // west guard off patrol, the thief sneaking below it toward the vault.
+    loadLevel(3, true);
+    game.mode = 'playing';
+    hideOverlay();
+    game.score = 2600;
+    game.time = 64;
+    game.lasers.forceLit = true;
+    refreshLaserFlags(0);
+    game.decoys.left = DECOYS_PER_WING - 1;
+    const coinAt = tileCenter(10, 6);
+    placeLandedDecoy(game.decoys, coinAt.x, coinAt.y);
+    placeGuard(game.guards[0], 16, 3, Math.PI / 2);
+    placeGuard(game.guards[1], 7, 6, 0, 0.18);
+    poseInvestigate(game.guards[1], 10, 6, 'decoy');
+    placeGuard(game.guards[2], 14, 8, 0);
+    placeGuard(game.guards[3], 16, 13, -Math.PI / 2);
+    placeGuard(game.guards[4], 27, 8, Math.PI / 2);
+    placeGuard(game.guards[5], 27, 16, Math.PI);
+    placePlayer(11, 10, 0.2, true);
+    game.detection = 0.18;
+    showBanner('Bait the guard — slip the lasers', 99);
+  } else if (name === 'title') {
+    // Title screen over Gallery One, stats line and twist in full view.
     loadLevel(0, true);
-    game.score = 700; game.time = 31;
-    placeGuard(game.guards[0], 12, 3, Math.PI / 2);
-    placeGuard(game.guards[1], 24, 5, Math.PI / 2);
-    // crate at (11,5): player just below it, inside cone range but hidden
-    placePlayer(11, 6, -Math.PI / 2, true);
-    showBanner('Hidden: the cone washes over the crate', 99);
+    placeGuard(game.guards[0], 14, 3, Math.PI / 2);
+    placeGuard(game.guards[1], 26, 9, -Math.PI / 2);
+    placePlayer(1, 1, 0);
+    showTitle();
   } else if (name === 'alert') {
-    // Caught in the open: meter nearly full, guard suspicious.
-    loadLevel(1, true);
-    game.score = 1800; game.time = 47;
-    placeGuard(game.guards[0], 12, 6, Math.PI / 2, 0.82);
-    placeGuard(game.guards[1], 20, 8, -Math.PI / 2, 0.2);
-    placeGuard(game.guards[2], 28, 8, Math.PI, 0);
-    placeGuard(game.guards[3], 11, 12, 0, 0);
-    placePlayer(12, 8, -Math.PI / 2, false);
-    game.detection = 0.82;
+    // The north vault beam just tripped: alarm lights up, two guards
+    // converging on the thief, the vault lookout's meter nearly full.
+    loadLevel(3, true);
+    game.mode = 'playing';
+    hideOverlay();
+    game.score = 3100;
+    game.time = 71;
+    game.lasers.forceLit = true;
+    refreshLaserFlags(0);
+    game.lasers.alarmLeft = 2.6;
+    game.lasers.trips = 1;
+    placeGuard(game.guards[0], 15, 3, Math.PI / 2, 0.6);
+    poseInvestigate(game.guards[0], 17, 5, 'alarm');
+    placeGuard(game.guards[1], 6, 6, 0, 0.3);
+    placeGuard(game.guards[2], 14, 8, -Math.PI / 2, 0.78);
+    placeGuard(game.guards[3], 16, 12, -Math.PI / 2, 0.55);
+    poseInvestigate(game.guards[3], 17, 5, 'alarm');
+    placeGuard(game.guards[4], 27, 9, Math.PI, 0.2);
+    placeGuard(game.guards[5], 26, 16, -Math.PI / 2);
+    placePlayer(17, 5, Math.PI / 2, false);
+    game.detection = 0.78;
     game.timesSeen = 1;
     game.everSuspicious = true;
-    showBanner('⚠ Spotted! Break line of sight — now!', 99);
-  } else if (name === 'clear') {
-    // Jewel in hand, one step from the open exit beacon in the Vault Wing;
-    // every guard is behind the thief, facing away.
-    loadLevel(2, true);
-    game.score = 3400; game.time = 88;
-    placeGuard(game.guards[0], 12, 2, 0);
-    placeGuard(game.guards[1], 22, 12, -Math.PI / 2);
-    placeGuard(game.guards[2], 16, 15, Math.PI);
-    placeGuard(game.guards[3], 27, 9, -Math.PI / 2);
-    placeGuard(game.guards[4], 10, 9, Math.PI);
-    placePlayer(28, 15, 0, false, true);
+    burst(game.player.x, game.player.y, '#ff5252', 14, 130);
+    showBanner('🚨 LASER TRIPPED — break away!', 99);
+  } else if (name === 'victory') {
+    // Jewel in hand at the open EXIT, the vault behind, rank on screen.
+    loadLevel(3, true);
+    game.score = 8600;
+    game.totalTime = 342;
+    game.time = 96;
+    game.decoys.left = 1;
+    refreshLaserFlags(0.2);
+    placeGuard(game.guards[0], 14, 2, 0);
+    placeGuard(game.guards[1], 6, 4, Math.PI / 2);
+    placeGuard(game.guards[2], 14, 8, Math.PI);
+    placeGuard(game.guards[3], 14, 14, Math.PI);
+    placeGuard(game.guards[4], 27, 7, -Math.PI / 2);
+    placeGuard(game.guards[5], 25, 16, 0);
+    placePlayer(27, 13, 0, false, true);
     const ec = tileCenter(game.level.exit.tx, game.level.exit.ty);
     burst(ec.x, ec.y, '#39e6a3', 26, 160);
     burst(game.player.x, game.player.y, '#ffd76a', 18, 120);
-    showBanner('💎 Jewel in hand — EXIT open!', 99);
-  } else if (name === 'title') {
-    loadLevel(0, true);
-    game.shotFrozen = false;
-    showTitle();
+    game.mode = 'victory';
+    showVictory();
   }
 }
 
@@ -520,30 +637,59 @@ window.__stealth = {
     return {
       mode: game.mode,
       levelIndex: game.levelIndex,
+      levelCount: LEVELS.length,
       score: game.score,
       time: game.time,
       detection: game.detection,
       timesSeen: game.timesSeen,
       hasJewel: game.player?.hasJewel ?? false,
       exitOpen: game.level?.exitOpen ?? false,
-      player: game.player ? { x: game.player.x, y: game.player.y, moving: game.player.moving, sneaking: game.player.sneaking } : null,
-      guards: game.guards.map((g) => ({ x: g.x, y: g.y, angle: g.angle, alert: g.alert, seesPlayer: g.seesPlayer, state: g.state })),
+      player: game.player
+        ? { x: game.player.x, y: game.player.y, angle: game.player.angle, moving: game.player.moving, sneaking: game.player.sneaking }
+        : null,
+      guards: game.guards.map((g) => ({
+        x: g.x, y: g.y, angle: g.angle, alert: g.alert, seesPlayer: g.seesPlayer,
+        state: g.state, mode: g.mode, marker: g.marker, investigateKind: g.investigateKind,
+      })),
       jewel: game.jewel ? { x: game.jewel.x, y: game.jewel.y, taken: game.jewel.taken } : null,
       exit: game.level?.exit ? tileCenter(game.level.exit.tx, game.level.exit.ty) : null,
+      lasers: game.lasers.beams.map((b) => ({
+        lit: b.lit, untilChange: b.untilChange, ax: b.a.x, ay: b.a.y, bx: b.b.x, by: b.b.y,
+      })),
+      alarm: alarmActive(game.lasers),
+      laserTrips: game.lasers.trips,
+      decoysLeft: game.decoys.left,
+      decoysTotal: DECOYS_PER_WING,
+      decoyFlying: !!game.decoys.flying,
+      landedDecoys: game.decoys.landed.map((c) => ({ x: c.x, y: c.y })),
+      totals: { ...STATS },
+      statsLine: statsLine(),
     };
   },
-  start(index = 0) { startLevel(index, false); },
+  start(index = 0, keepScore = false) { startLevel(index, keepScore); },
+  next() { overlayButton.click(); },
   teleport(tx, ty) {
     const c = tileCenter(tx, ty);
-    game.player.x = c.x; game.player.y = c.y;
-    game.player.vx = 0; game.player.vy = 0;
+    game.player.x = c.x;
+    game.player.y = c.y;
+    game.player.vx = 0;
+    game.player.vy = 0;
   },
   teleportPx(x, y) {
-    game.player.x = x; game.player.y = y;
-    game.player.vx = 0; game.player.vy = 0;
+    game.player.x = x;
+    game.player.y = y;
+    game.player.vx = 0;
+    game.player.vy = 0;
   },
-  setGuard(i, tx, ty, angle) { placeGuard(game.guards[i], tx, ty, angle, game.guards[i].alert); },
+  setGuard(i, tx, ty, angle, alert) { placeGuard(game.guards[i], tx, ty, angle, alert ?? game.guards[i].alert); },
   guardSees(i) { return canSee(game.level, game.guards[i], game.player.x, game.player.y); },
+  throwDecoy() { tryThrowDecoy(); },
+  throwDecoyAt(x, y) { return throwDecoy(game.decoys, game.level, game.player, { x, y }); },
+  setLaserClock(t) { refreshLaserFlags(t); },
+  forceLasersLit(v) {
+    game.lasers.forceLit = !!v;
+    refreshLaserFlags(game.lasers.clock);
+  },
   tileCenter,
   levels: LEVELS.length,
 };

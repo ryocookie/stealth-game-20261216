@@ -1,46 +1,71 @@
-// Shared tuning for Moonlit Museum Heist. Everything the game loop, the
-// renderer and the guard brain need to agree on lives here.
+// Tuning shared by every system in Moonlit Museum Heist v3: the loop, the
+// renderer, guard brains, laser traps and decoy coins all read their numbers
+// from here so they can never disagree about how fast, how far or how loud.
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
-export const HUD_H = 64;          // top strip reserved for the HUD
-export const TILE = 40;           // pixels per grid cell
+export const HUD_H = 64; // top strip the HUD owns; the gallery fits below it
+export const TILE = 40; // world pixels per map cell
 
+// The thief.
 export const PLAYER_R = 13;
-export const PLAYER_SPEED = 178;  // px/s walking
-export const SNEAK_SPEED = 92;    // px/s sneaking (Shift)
-export const PLAYER_ACCEL = 1600;
+export const PLAYER_SPEED = 182;
+export const SNEAK_SPEED = 94;
+export const PLAYER_TURN_SMOOTH = 14; // velocity blend rate toward the wanted heading
 
+// Guards and their flashlight cones.
 export const GUARD_R = 14;
-export const GUARD_SPEED = 74;    // patrol px/s
-export const GUARD_TURN = 3.4;    // rad/s facing turn rate
-export const VIEW_RANGE = 252;    // vision cone reach in px
-export const VIEW_HALF_ANGLE = 0.62; // ~35.5 degrees each side
-export const CONE_RAYS = 46;      // rays used to clip the drawn cone
+export const GUARD_SPEED = 76;
+export const INVESTIGATE_SPEED_MULT = 1.5; // guards hurry to a noise or an alarm
+export const GUARD_TURN = 3.6; // radians per second
+export const VIEW_RANGE = 254;
+export const VIEW_HALF_ANGLE = 0.62; // about 35.5 degrees to each side
+export const CONE_RAYS = 48; // rays that clip the drawn cone against cover
 
-// Detection meter fills 0..1. Rate scales with closeness and player noise.
-export const DETECT_BASE = 1.15;      // per second at point blank, walking
+// Detection: each guard owns a 0..1 meter. It fills faster up close, slower
+// against a sneaking or motionless thief, and drains once sight breaks.
+export const DETECT_BASE = 1.12;
 export const DETECT_SNEAK_MULT = 0.42;
-export const DETECT_STILL_MULT = 0.62;
-export const DETECT_DECAY = 0.55;     // per second when unseen
-export const SUSPICIOUS_AT = 0.35;    // "?" threshold
+export const DETECT_STILL_MULT = 0.6;
+export const DETECT_DECAY = 0.55;
+export const SUSPICIOUS_AT = 0.35; // the "?" threshold
 export const CAUGHT_AT = 1.0;
+
+// Laser traps: beams blink on a fixed cycle. Crossing a live beam trips the
+// alarm — detection jumps and the nearest guards come running — but one trip
+// is not capture, so a quick break for cover can still save the run.
+export const LASER_TRIP_DETECTION = 0.45; // added to every guard meter on a trip
+export const LASER_TRIP_RADIUS = 17; // how close to the beam counts as crossing
+export const LASER_ALARM_SECONDS = 2.6; // alarm lights stay up this long
+export const LASER_TRIP_COOLDOWN = 1.6; // grace after a trip before the next can fire
+export const LASER_GUARDS_SUMMONED = 2; // nearest guards sent to the trip point
+
+// Decoy coins: a pocketful per wing. A thrown coin clinks where it lands and
+// the nearest guard within earshot walks over to look at it.
+export const DECOYS_PER_WING = 3;
+export const DECOY_THROW_RANGE = 175; // forward throw distance in pixels
+export const DECOY_FLIGHT_SECONDS = 0.42;
+export const DECOY_EARSHOT = 470; // guards farther than this ignore the clink
+export const DECOY_LOOK_SECONDS = 1.9; // how long a guard studies the coin
+export const ALARM_LOOK_SECONDS = 1.4; // shorter look after a laser alarm
 
 export const SCORE = {
   jewel: 500,
   levelClear: 800,
-  ghostBonus: 600,      // never raised suspicion
-  unseenBonus: 300,     // never fully spotted (suspicion allowed)
-  perSecondSaved: 6,    // vs par time
-  coin: 50,
+  ghostBonus: 600, // never even suspected
+  unseenBonus: 300, // suspected is fine, spotted is not
+  cleanHandsBonus: 200, // no laser tripped all wing
+  perSecondSaved: 6, // against par time
+  coin: 50, // optional gold coins lying in the galleries
 };
 
 export const COLORS = {
   floorA: '#1d2a5e',
   floorB: '#223166',
-  floorEdge: '#141f47',
   carpet: '#5b2a6e',
   carpetEdge: '#7a3a92',
+  vaultCarpet: '#6e2434',
+  vaultCarpetEdge: '#a03a4e',
   wall: '#3d4f96',
   wallTop: '#5a70c4',
   wallEdge: '#232f66',
@@ -52,31 +77,49 @@ export const COLORS = {
   statueDark: '#68799f',
   pedestal: '#6b7bb0',
   exit: '#39e6a3',
-  exitLocked: '#5a6a8f',
   jewel: '#ffd76a',
   coin: '#ffce54',
-  player: '#ffe9a8',
+  decoy: '#ffe27a',
   playerCoat: '#2ec4b6',
-  guard: '#ff8a7a',
   guardCoat: '#d64550',
-  coneCalm: 'rgba(255, 214, 90, 0.30)',
   coneEdgeCalm: 'rgba(255, 214, 90, 0.75)',
-  coneAlert: 'rgba(255, 82, 82, 0.38)',
   coneEdgeAlert: 'rgba(255, 82, 82, 0.9)',
+  laser: '#ff3b3b',
+  laserCore: '#ffd7d7',
+  laserOff: 'rgba(255, 120, 120, 0.35)',
+  emitter: '#2b3350',
+  emitterEye: '#ff5252',
   hudText: '#eef2ff',
   hudDim: '#aebdf5',
 };
 
-export function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
-export function lerp(a, b, t) { return a + (b - a) * t; }
-export function dist(ax, ay, bx, by) { return Math.hypot(bx - ax, by - ay); }
+export function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+export function dist(ax, ay, bx, by) {
+  return Math.hypot(bx - ax, by - ay);
+}
+
+// Shortest signed turn from b to a, in (-PI, PI].
 export function angleDiff(a, b) {
   let d = (a - b) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
   return d;
 }
+
 export function fmtTime(sec) {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// Distance from point P to segment AB — the laser crossing test and the
+// guard "did I reach the waypoint" checks both lean on this.
+export function pointSegmentDistance(px, py, ax, ay, bx, by) {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  const t = lenSq === 0 ? 0 : clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0, 1);
+  return dist(px, py, ax + abx * t, ay + aby * t);
 }
